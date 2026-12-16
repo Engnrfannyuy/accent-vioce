@@ -1,0 +1,146 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.userId is string &&
+             data.userId == userId &&
+             data.displayName is string &&
+             data.displayName.size() >= 1 &&
+             data.displayName.size() <= 80 &&
+             data.email is string &&
+             data.email.size() <= 120 &&
+             data.defaultAccentId is string &&
+             data.defaultAccentId.size() >= 1 &&
+             data.defaultAccentId.size() <= 40 &&
+             data.defaultVoiceId is string &&
+             data.defaultVoiceId.size() >= 1 &&
+             data.defaultVoiceId.size() <= 40 &&
+             data.autoPlay is bool &&
+             data.saveHistory is bool &&
+             data.notificationsEnabled is bool &&
+             data.language is string &&
+             data.language.size() >= 1 &&
+             data.language.size() <= 40 &&
+             data.proUnlocked is bool &&
+             data.createdAt is timestamp &&
+             data.createdAt <= request.time &&
+             data.updatedAt is timestamp &&
+             data.updatedAt <= request.time;
+    }
+
+    function isValidVoiceGeneration(data, userId) {
+      return data.userId is string &&
+             data.userId == userId &&
+             data.text is string &&
+             data.text.size() >= 1 &&
+             data.text.size() <= 1000 &&
+             data.voiceId is string &&
+             data.voiceId.size() >= 1 &&
+             data.voiceId.size() <= 40 &&
+             data.voiceName is string &&
+             data.voiceName.size() >= 1 &&
+             data.voiceName.size() <= 40 &&
+             data.accentId is string &&
+             data.accentId.size() >= 1 &&
+             data.accentId.size() <= 40 &&
+             data.accentName is string &&
+             data.accentName.size() >= 1 &&
+             data.accentName.size() <= 60 &&
+             data.durationSeconds is int &&
+             data.durationSeconds >= 1 &&
+             data.durationSeconds <= 600 &&
+             data.favorite is bool &&
+             (!('audioFilePath' in data) || (data.audioFilePath is string && data.audioFilePath.size() <= 300)) &&
+             data.createdAt is timestamp &&
+             data.createdAt <= request.time &&
+             data.updatedAt is timestamp &&
+             data.updatedAt <= request.time;
+    }
+
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+
+      allow create: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       incoming().keys().hasAll([
+                         'userId', 'displayName', 'email', 'defaultAccentId', 'defaultVoiceId',
+                         'autoPlay', 'saveHistory', 'notificationsEnabled', 'language',
+                         'proUnlocked', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'displayName', 'email', 'defaultAccentId', 'defaultVoiceId',
+                         'autoPlay', 'saveHistory', 'notificationsEnabled', 'language',
+                         'proUnlocked', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidUserProfile(incoming(), userId);
+
+      allow update: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       isValidUserProfile(incoming(), userId) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'displayName', 'defaultAccentId', 'defaultVoiceId',
+                         'autoPlay', 'saveHistory', 'notificationsEnabled', 'language',
+                         'proUnlocked', 'updatedAt'
+                       ]);
+
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      match /generations/{generationId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(generationId);
+        allow list: if isOwner(userId) && isValidId(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(userId) &&
+                         isValidId(generationId) &&
+                         incoming().keys().hasAll([
+                           'userId', 'text', 'voiceId', 'voiceName', 'accentId', 'accentName',
+                           'durationSeconds', 'favorite', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'text', 'voiceId', 'voiceName', 'accentId', 'accentName',
+                           'durationSeconds', 'favorite', 'audioFilePath', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidVoiceGeneration(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+                         isValidId(userId) &&
+                         isValidId(generationId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         isValidVoiceGeneration(incoming(), userId) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'favorite', 'audioFilePath', 'updatedAt'
+                         ]);
+
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(generationId);
+      }
+    }
+  }
+}

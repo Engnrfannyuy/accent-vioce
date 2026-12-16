@@ -1,0 +1,150 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user's profile and studio preferences.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the user."
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Display name shown on Home and Profile."
+        },
+        "email": {
+          "type": "string",
+          "description": "User email address."
+        },
+        "defaultAccentId": {
+          "type": "string",
+          "description": "Default accent identifier."
+        },
+        "defaultVoiceId": {
+          "type": "string",
+          "description": "Default voice identifier."
+        },
+        "autoPlay": {
+          "type": "boolean",
+          "description": "Whether generated audio plays automatically."
+        },
+        "saveHistory": {
+          "type": "boolean",
+          "description": "Whether generated audio is saved to Firestore history."
+        },
+        "notificationsEnabled": {
+          "type": "boolean",
+          "description": "Whether notifications are enabled."
+        },
+        "language": {
+          "type": "string",
+          "description": "Preferred UI language."
+        },
+        "proUnlocked": {
+          "type": "boolean",
+          "description": "Whether user has unlocked Pro features."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Creation timestamp (FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Last update timestamp (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": [
+        "userId",
+        "displayName",
+        "email",
+        "defaultAccentId",
+        "defaultVoiceId",
+        "autoPlay",
+        "saveHistory",
+        "notificationsEnabled",
+        "language",
+        "proUnlocked",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "VoiceGeneration": {
+      "title": "VoiceGeneration",
+      "description": "A text-to-speech voice generation created by the user.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID."
+        },
+        "text": {
+          "type": "string",
+          "description": "Spoken transcript text (1 to 1000 chars)."
+        },
+        "voiceId": {
+          "type": "string",
+          "description": "Voice persona identifier."
+        },
+        "voiceName": {
+          "type": "string",
+          "description": "Voice persona display name."
+        },
+        "accentId": {
+          "type": "string",
+          "description": "Accent identifier."
+        },
+        "accentName": {
+          "type": "string",
+          "description": "Accent display name."
+        },
+        "durationSeconds": {
+          "type": "integer",
+          "description": "Audio duration in seconds."
+        },
+        "favorite": {
+          "type": "boolean",
+          "description": "Whether the generation is bookmarked as favorite."
+        },
+        "audioFilePath": {
+          "type": "string",
+          "description": "Optional device-local WAV cache path."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Creation timestamp (FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Last update timestamp (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": [
+        "userId",
+        "text",
+        "voiceId",
+        "voiceName",
+        "accentId",
+        "accentName",
+        "durationSeconds",
+        "favorite",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "User profile and preferences document."
+    },
+    "/users/{userId}/generations/{generationId}": {
+      "schema": { "$ref": "#/entities/VoiceGeneration" },
+      "description": "User's generated accent speech history and favorites."
+    }
+  }
+}
