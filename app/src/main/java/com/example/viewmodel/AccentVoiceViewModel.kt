@@ -1,5 +1,8 @@
 package com.example.viewmodel
 
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -49,6 +52,17 @@ data class ActiveAudioSession(
     val durationSeconds: Long,
     val waveformBars: List<Float>,
     val favorite: Boolean
+)
+
+data class DownloadNotice(
+    val message: String,
+    val uri: Uri?
+)
+
+data class PendingDeviceSave(
+    val audioFile: File,
+    val suggestedFileName: String,
+    val audioKey: String?
 )
 
 class AccentVoiceViewModel(
@@ -115,6 +129,18 @@ class AccentVoiceViewModel(
 
     private val _statusBanner = MutableStateFlow<String?>(null)
     val statusBanner: StateFlow<String?> = _statusBanner.asStateFlow()
+
+    private val _isDownloading = MutableStateFlow(false)
+    val isDownloading: StateFlow<Boolean> = _isDownloading.asStateFlow()
+
+    private val _lastDownloadedKey = MutableStateFlow<String?>(null)
+    val lastDownloadedKey: StateFlow<String?> = _lastDownloadedKey.asStateFlow()
+
+    private val _downloadNotice = MutableStateFlow<DownloadNotice?>(null)
+    val downloadNotice: StateFlow<DownloadNotice?> = _downloadNotice.asStateFlow()
+
+    private val _pendingDeviceSave = MutableStateFlow<PendingDeviceSave?>(null)
+    val pendingDeviceSave: StateFlow<PendingDeviceSave?> = _pendingDeviceSave.asStateFlow()
 
     init {
         refreshVoices()
@@ -475,14 +501,156 @@ class AccentVoiceViewModel(
         }
     }
 
+    fun consumeDownloadNotice() {
+        _downloadNotice.value = null
+    }
+
+    fun consumePendingDeviceSave() {
+        _pendingDeviceSave.value = null
+    }
+
+    fun buildViewDownloadedAudioIntent(uri: Uri): Intent {
+        return audioEngine.buildViewDownloadedAudioIntent(uri)
+    }
+
     fun downloadActiveAudio() {
-        val session = _activeAudio.value ?: return
+        val session = _activeAudio.value
+        if (session == null) {
+            _statusBanner.value = "Generate or select a voice clip first."
+            return
+        }
+        val audioKey = session.generationId?.let { "gen_$it" } ?: session.audioFile.name
+        val titleSlug = "${session.voice.name}_${session.accent.shortName}"
+
         viewModelScope.launch {
-            val res = audioEngine.downloadAudioToDownloads(
-                sourceFile = session.audioFile,
-                titleSlug = "${session.voice.name}_${session.accent.shortName}"
-            )
-            _statusBanner.value = res.getOrElse { "Download failed: ${it.localizedMessage}" }
+            _isDownloading.value = true
+            try {
+                var fileToSave = session.audioFile
+                if (!fileToSave.exists() || fileToSave.length() == 0L) {
+                    val res = audioEngine.synthesizeSpeech(
+                        baseUrlOverride = currentBaseUrlOverride(),
+                        text = session.text,
+                        voiceId = session.voice.id
+                    )
+                    fileToSave = res.audioFile
+                    _activeAudio.value = session.copy(
+                        audioFile = fileToSave,
+                        durationSeconds = res.durationSeconds,
+                        waveformBars = res.waveformBars
+                    )
+                    session.generationId?.let { genId ->
+                        repository.updateAudioFilePath(genId, fileToSave.absolutePath)
+                    }
+                }
+
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+                    _pendingDeviceSave.value = PendingDeviceSave(
+                        audioFile = fileToSave,
+                        suggestedFileName = audioEngine.buildDownloadFileName(titleSlug),
+                        audioKey = audioKey
+                    )
+                    return@launch
+                }
+
+                val res = audioEngine.downloadAudioToDownloads(
+                    sourceFile = fileToSave,
+                    titleSlug = titleSlug
+                )
+                res.onSuccess { downloaded ->
+                    _lastDownloadedKey.value = audioKey
+                    _downloadNotice.value = DownloadNotice(
+                        message = downloaded.message,
+                        uri = downloaded.uri
+                    )
+                }.onFailure { err ->
+                    _statusBanner.value = "Download failed: ${err.localizedMessage}"
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Download active audio failed", e)
+                _statusBanner.value = "Download failed: ${e.localizedMessage ?: "Unknown error"}"
+            } finally {
+                _isDownloading.value = false
+            }
+        }
+    }
+
+    fun downloadGeneration(generation: VoiceGeneration) {
+        val audioKey = "gen_${generation.id}"
+        val titleSlug = "${generation.voiceName}_${generation.accentName}"
+        viewModelScope.launch {
+            _isDownloading.value = true
+            try {
+                var fileToSave = generation.audioFilePath?.let { File(it) }?.takeIf {
+                    it.exists() && it.length() > 0L
+                }
+                if (fileToSave == null) {
+                    val synth = audioEngine.synthesizeSpeech(
+                        baseUrlOverride = currentBaseUrlOverride(),
+                        text = generation.text,
+                        voiceId = generation.voiceId
+                    )
+                    fileToSave = synth.audioFile
+                    repository.updateAudioFilePath(generation.id, fileToSave.absolutePath)
+                }
+
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+                    _pendingDeviceSave.value = PendingDeviceSave(
+                        audioFile = fileToSave,
+                        suggestedFileName = audioEngine.buildDownloadFileName(titleSlug),
+                        audioKey = audioKey
+                    )
+                    return@launch
+                }
+
+                val res = audioEngine.downloadAudioToDownloads(
+                    sourceFile = fileToSave,
+                    titleSlug = titleSlug
+                )
+                res.onSuccess { downloaded ->
+                    _lastDownloadedKey.value = audioKey
+                    _downloadNotice.value = DownloadNotice(
+                        message = downloaded.message,
+                        uri = downloaded.uri
+                    )
+                }.onFailure { err ->
+                    _statusBanner.value = "Download failed: ${err.localizedMessage}"
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Download generation failed", e)
+                _statusBanner.value = "Download failed: ${e.localizedMessage ?: "Unknown error"}"
+            } finally {
+                _isDownloading.value = false
+            }
+        }
+    }
+
+    fun saveAudioToPickedUri(pending: PendingDeviceSave, targetUri: Uri) {
+        viewModelScope.launch {
+            _isDownloading.value = true
+            try {
+                val res = audioEngine.copyAudioToUri(
+                    sourceFile = pending.audioFile,
+                    targetUri = targetUri,
+                    fileName = pending.suggestedFileName
+                )
+                res.onSuccess { downloaded ->
+                    if (pending.audioKey != null) {
+                        _lastDownloadedKey.value = pending.audioKey
+                    }
+                    _downloadNotice.value = DownloadNotice(
+                        message = downloaded.message,
+                        uri = downloaded.uri
+                    )
+                }.onFailure { err ->
+                    _statusBanner.value = "Save failed: ${err.localizedMessage}"
+                }
+            } finally {
+                _isDownloading.value = false
+            }
         }
     }
 

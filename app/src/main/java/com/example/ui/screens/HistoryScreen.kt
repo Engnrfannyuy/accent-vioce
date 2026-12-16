@@ -73,6 +73,7 @@ fun HistoryScreen(
     onOpenDrawer: () -> Unit,
     onPlayGeneration: (VoiceGeneration) -> Unit,
     onOpenGenerationPlayer: (VoiceGeneration) -> Unit,
+    onDownloadGeneration: (VoiceGeneration) -> Unit,
     onToggleFavorite: (VoiceGeneration) -> Unit,
     onDeleteGeneration: (VoiceGeneration) -> Unit,
     onClearAll: () -> Unit,
@@ -258,6 +259,7 @@ fun HistoryScreen(
                                         isLoading = playingHistoryId == item.id,
                                         onPlayClick = { onPlayGeneration(item) },
                                         onCardClick = { onOpenGenerationPlayer(item) },
+                                        onDownload = { onDownloadGeneration(item) },
                                         onToggleFavorite = { onToggleFavorite(item) },
                                         onDelete = { onDeleteGeneration(item) }
                                     )

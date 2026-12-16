@@ -60,6 +60,8 @@ import com.example.ui.components.AccentFlagCircle
 import com.example.ui.components.AccentTopBar
 import com.example.ui.components.GradientPrimaryButton
 import com.example.ui.components.PurpleCirclePlayButton
+import com.example.ui.components.SpeechActivityVisualizerCard
+import com.example.ui.components.WaveformMode
 import com.example.ui.theme.BorderLavender
 import com.example.ui.theme.BrandPurple
 import com.example.ui.theme.InkMuted
@@ -407,6 +409,23 @@ fun VoiceStudioScreen(
                         )
                     }
                 }
+
+                val isPreviewLoading = selectedVoice != null && previewingVoiceId == selectedVoice.id
+                val isPreviewPlaying = selectedVoice != null &&
+                    playbackState.activeKey == "preview_${selectedVoice.id}" &&
+                    playbackState.isPlaying
+
+                SpeechActivityVisualizerCard(
+                    visible = isGenerating || isPreviewLoading || isPreviewPlaying,
+                    title = when {
+                        isGenerating -> "Generating Speech..."
+                        isPreviewLoading -> "Preparing Voice Preview..."
+                        else -> "Playing ${selectedVoice?.name.orEmpty()}"
+                    },
+                    subtitle = selectedAccent?.shortName ?: "",
+                    mode = if (isGenerating || isPreviewLoading) WaveformMode.GENERATING else WaveformMode.PLAYBACK,
+                    modifier = Modifier.padding(top = 14.dp)
+                )
 
                 if (generationStatus is GenerationStatus.Error) {
                     Spacer(modifier = Modifier.height(10.dp))

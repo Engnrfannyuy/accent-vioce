@@ -8,6 +8,7 @@ import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMetadataRetriever
 import android.media.MediaPlayer
+import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
@@ -39,6 +40,12 @@ data class GeneratedSpeechResult(
     val waveformBars: List<Float>
 )
 
+data class DeviceDownloadResult(
+    val message: String,
+    val uri: Uri?,
+    val fileName: String
+)
+
 data class AudioPlaybackState(
     val activeKey: String? = null,
     val isPlaying: Boolean = false,
@@ -58,8 +65,8 @@ class VoiceAudioEngine(
     private val appContext: Context,
     private val apiClient: AccentVoiceApiClient
 ) {
-    private val audioCacheDir by lazy {
-        File(appContext.cacheDir, "voices").apply { mkdirs() }
+    private val audioStorageDir by lazy {
+        File(appContext.filesDir, "voices").apply { mkdirs() }
     }
 
     private var mediaPlayer: MediaPlayer? = null
@@ -83,7 +90,7 @@ class VoiceAudioEngine(
             voiceId = voiceId
         )
 
-        val outFile = File(audioCacheDir, "voice_${UUID.randomUUID()}.mp3")
+        val outFile = File(audioStorageDir, "voice_${UUID.randomUUID()}.mp3")
         outFile.writeBytes(mp3Bytes)
 
         val durationSeconds = readAudioDurationSeconds(outFile, mp3Bytes.size)
@@ -375,43 +382,140 @@ class VoiceAudioEngine(
         _playbackState.value = AudioPlaybackState()
     }
 
-    suspend fun downloadAudioToDownloads(sourceFile: File, titleSlug: String): Result<String> =
-        withContext(Dispatchers.IO) {
-            try {
-                if (!sourceFile.exists()) {
-                    return@withContext Result.failure(IllegalStateException("Audio file unavailable."))
-                }
-                val safeName = titleSlug.replace(Regex("[^a-zA-Z0-9_\\-]"), "_")
-                    .take(28)
-                    .ifBlank { "accent_voice" } + "_${System.currentTimeMillis() % 10000}.mp3"
+    fun buildDownloadFileName(titleSlug: String): String {
+        val cleanSlug = titleSlug
+            .replace(Regex("[^a-zA-Z0-9_\\-]"), "_")
+            .replace(Regex("_+"), "_")
+            .trim('_')
+            .take(28)
+            .ifBlank { "accent_voice" }
+        val suffix = System.currentTimeMillis() % 100000
+        return "AccentVoice_${cleanSlug}_$suffix.mp3"
+    }
 
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    val values = ContentValues().apply {
-                        put(MediaStore.Downloads.DISPLAY_NAME, safeName)
-                        put(MediaStore.Downloads.MIME_TYPE, "audio/mpeg")
-                        put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/AccentVoice")
-                    }
-                    val resolver = appContext.contentResolver
-                    val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
-                        ?: return@withContext Result.failure(IllegalStateException("Could not create download entry."))
-                    resolver.openOutputStream(uri)?.use { out ->
-                        sourceFile.inputStream().use { it.copyTo(out) }
-                    }
-                    Result.success("Saved to Downloads/AccentVoice/$safeName")
-                } else {
-                    val targetDir = appContext.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
-                        ?: appContext.filesDir
-                    val outFile = File(targetDir, safeName)
-                    sourceFile.copyTo(outFile, overwrite = true)
-                    Result.success("Saved to ${outFile.name}")
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Log.e(TAG, "Failed to download audio", e)
-                Result.failure(e)
+    suspend fun downloadAudioToDownloads(
+        sourceFile: File,
+        titleSlug: String
+    ): Result<DeviceDownloadResult> = withContext(Dispatchers.IO) {
+        try {
+            if (!sourceFile.exists() || sourceFile.length() == 0L) {
+                return@withContext Result.failure(IllegalStateException("Audio file unavailable."))
             }
+            val safeName = buildDownloadFileName(titleSlug)
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val resolver = appContext.contentResolver
+                val values = ContentValues().apply {
+                    put(MediaStore.Downloads.DISPLAY_NAME, safeName)
+                    put(MediaStore.Downloads.MIME_TYPE, "audio/mpeg")
+                    put(
+                        MediaStore.Downloads.RELATIVE_PATH,
+                        "${Environment.DIRECTORY_DOWNLOADS}/AccentVoice"
+                    )
+                    put(MediaStore.Downloads.IS_PENDING, 1)
+                }
+                val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                    ?: return@withContext Result.failure(
+                        IllegalStateException("Could not create download entry in Downloads.")
+                    )
+                try {
+                    val outStream = resolver.openOutputStream(uri)
+                        ?: throw IllegalStateException("Could not open Downloads output stream.")
+                    outStream.use { out ->
+                        sourceFile.inputStream().use { input ->
+                            val copied = input.copyTo(out)
+                            if (copied <= 0L) {
+                                throw IllegalStateException("No audio bytes were written.")
+                            }
+                            out.flush()
+                        }
+                    }
+                    val completeValues = ContentValues().apply {
+                        put(MediaStore.Downloads.IS_PENDING, 0)
+                    }
+                    resolver.update(uri, completeValues, null, null)
+                    Result.success(
+                        DeviceDownloadResult(
+                            message = "Saved to Downloads/AccentVoice/$safeName",
+                            uri = uri,
+                            fileName = safeName
+                        )
+                    )
+                } catch (writeErr: Exception) {
+                    try {
+                        resolver.delete(uri, null, null)
+                    } catch (_: Exception) {
+                    }
+                    throw writeErr
+                }
+            } else {
+                val targetDir = appContext.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
+                    ?: appContext.filesDir
+                if (!targetDir.exists()) targetDir.mkdirs()
+                val outFile = File(targetDir, safeName)
+                sourceFile.copyTo(outFile, overwrite = true)
+                val uri = FileProvider.getUriForFile(
+                    appContext,
+                    "${appContext.packageName}.fileprovider",
+                    outFile
+                )
+                Result.success(
+                    DeviceDownloadResult(
+                        message = "Saved to ${outFile.name}",
+                        uri = uri,
+                        fileName = safeName
+                    )
+                )
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to download audio", e)
+            Result.failure(e)
         }
+    }
+
+    suspend fun copyAudioToUri(
+        sourceFile: File,
+        targetUri: Uri,
+        fileName: String
+    ): Result<DeviceDownloadResult> = withContext(Dispatchers.IO) {
+        try {
+            if (!sourceFile.exists() || sourceFile.length() == 0L) {
+                return@withContext Result.failure(IllegalStateException("Audio file unavailable."))
+            }
+            val outStream = appContext.contentResolver.openOutputStream(targetUri)
+                ?: return@withContext Result.failure(IllegalStateException("Could not open selected file location."))
+            outStream.use { out ->
+                sourceFile.inputStream().use { input ->
+                    val copied = input.copyTo(out)
+                    if (copied <= 0L) {
+                        throw IllegalStateException("No audio bytes were written.")
+                    }
+                    out.flush()
+                }
+            }
+            Result.success(
+                DeviceDownloadResult(
+                    message = "Saved $fileName to device",
+                    uri = targetUri,
+                    fileName = fileName
+                )
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to save audio to chosen location", e)
+            Result.failure(e)
+        }
+    }
+
+    fun buildViewDownloadedAudioIntent(uri: Uri): Intent {
+        return Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, "audio/mpeg")
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+    }
 
     fun buildShareIntent(sourceFile: File, textPreview: String): Intent? {
         if (!sourceFile.exists()) return null

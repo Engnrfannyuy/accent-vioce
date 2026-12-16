@@ -28,11 +28,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -56,8 +58,9 @@ import androidx.compose.ui.unit.sp
 import com.example.data.AudioPlaybackState
 import com.example.data.DEFAULT_WAVEFORM
 import com.example.ui.components.AccentTopBar
+import com.example.ui.components.AnimatedWaveformVisualizer
 import com.example.ui.components.GradientPrimaryButton
-import com.example.ui.components.InteractiveWaveformBars
+import com.example.ui.components.WaveformMode
 import com.example.ui.theme.BorderLavender
 import com.example.ui.theme.BrandPurple
 import com.example.ui.theme.BrandPurpleDark
@@ -73,6 +76,8 @@ import java.util.Locale
 fun YourAudioScreen(
     activeAudio: ActiveAudioSession?,
     playbackState: AudioPlaybackState,
+    isDownloading: Boolean = false,
+    isDownloaded: Boolean = false,
     onBackClick: () -> Unit,
     onTogglePlay: () -> Unit,
     onSeek: (Float) -> Unit,
@@ -206,11 +211,14 @@ fun YourAudioScreen(
 
                 Spacer(modifier = Modifier.height(22.dp))
 
-                // Interactive Waveform Scrubber
-                InteractiveWaveformBars(
+                // Animated Interactive Waveform Scrubber
+                AnimatedWaveformVisualizer(
+                    isAnimating = isCurrentPlaying,
                     bars = activeAudio?.waveformBars ?: DEFAULT_WAVEFORM,
                     progressFraction = progress,
+                    mode = WaveformMode.PLAYBACK,
                     activeColor = BrandPurple,
+                    activeSecondaryColor = BrandViolet,
                     inactiveColor = Color(0xFFCBBBF9),
                     onSeek = onSeek,
                     modifier = Modifier
@@ -246,9 +254,15 @@ fun YourAudioScreen(
                 ) {
                     val isFav = activeAudio?.favorite == true
                     AudioActionTile(
-                        icon = Icons.Rounded.Download,
-                        label = "Download",
-                        iconTint = InkPrimary,
+                        icon = if (isDownloaded) Icons.Rounded.DownloadDone else Icons.Rounded.Download,
+                        label = when {
+                            isDownloading -> "Saving..."
+                            isDownloaded -> "Downloaded"
+                            else -> "Download"
+                        },
+                        iconTint = if (isDownloaded) BrandPurple else InkPrimary,
+                        isLoading = isDownloading,
+                        enabled = activeAudio != null && !isDownloading,
                         onClick = onDownload,
                         modifier = Modifier.weight(1f),
                         testTag = "audio_download_button"
@@ -292,10 +306,13 @@ private fun AudioActionTile(
     iconTint: Color,
     onClick: () -> Unit,
     testTag: String,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    isLoading: Boolean = false,
+    enabled: Boolean = true
 ) {
     Surface(
         onClick = onClick,
+        enabled = enabled,
         shape = RoundedCornerShape(16.dp),
         color = Color.White,
         shadowElevation = 2.dp,
@@ -309,12 +326,20 @@ private fun AudioActionTile(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = label,
-                tint = iconTint,
-                modifier = Modifier.size(24.dp)
-            )
+            if (isLoading) {
+                CircularProgressIndicator(
+                    color = BrandPurple,
+                    strokeWidth = 2.dp,
+                    modifier = Modifier.size(22.dp)
+                )
+            } else {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = label,
+                    tint = iconTint,
+                    modifier = Modifier.size(24.dp)
+                )
+            }
             Spacer(modifier = Modifier.height(8.dp))
             Text(
                 text = label,

@@ -3,8 +3,10 @@ package com.example
 import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -39,8 +41,10 @@ import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.NavigationDrawerItem
 import androidx.compose.material3.NavigationDrawerItemDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
@@ -180,14 +184,55 @@ private fun AccentVoiceMainShell(
     val previewingVoiceId by viewModel.previewingVoiceId.collectAsStateWithLifecycle()
     val playingHistoryId by viewModel.playingHistoryId.collectAsStateWithLifecycle()
     val statusBanner by viewModel.statusBanner.collectAsStateWithLifecycle()
+    val isDownloading by viewModel.isDownloading.collectAsStateWithLifecycle()
+    val lastDownloadedKey by viewModel.lastDownloadedKey.collectAsStateWithLifecycle()
+    val downloadNotice by viewModel.downloadNotice.collectAsStateWithLifecycle()
+    val pendingDeviceSave by viewModel.pendingDeviceSave.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
 
+    val saveDocumentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("audio/mpeg")
+    ) { uri ->
+        val pending = pendingDeviceSave
+        viewModel.consumePendingDeviceSave()
+        if (uri != null && pending != null) {
+            viewModel.saveAudioToPickedUri(pending, uri)
+        }
+    }
+
     val loadedVoices = (voicesState as? UiState.Success)?.data.orEmpty()
     val profile = (profileState as? UiState.Success)?.data
+
+    LaunchedEffect(pendingDeviceSave) {
+        val pending = pendingDeviceSave
+        if (pending != null) {
+            saveDocumentLauncher.launch(pending.suggestedFileName)
+        }
+    }
+
+    LaunchedEffect(downloadNotice) {
+        val notice = downloadNotice
+        if (notice != null) {
+            val result = snackbarHostState.showSnackbar(
+                message = notice.message,
+                actionLabel = if (notice.uri != null) "Open" else null,
+                duration = SnackbarDuration.Long
+            )
+            viewModel.consumeDownloadNotice()
+            if (result == SnackbarResult.ActionPerformed && notice.uri != null) {
+                try {
+                    val viewIntent = viewModel.buildViewDownloadedAudioIntent(notice.uri)
+                    context.startActivity(Intent.createChooser(viewIntent, "Open MP3 Audio"))
+                } catch (_: Exception) {
+                    viewModel.showMessage("Saved to device Downloads/AccentVoice.")
+                }
+            }
+        }
+    }
 
     LaunchedEffect(statusBanner) {
         val msg = statusBanner
@@ -310,6 +355,7 @@ private fun AccentVoiceMainShell(
                                     }
                                 }
                             },
+                            onDownloadGeneration = { gen -> viewModel.downloadGeneration(gen) },
                             onToggleFavorite = { gen -> viewModel.toggleGenerationFavorite(gen) },
                             onDeleteGeneration = { gen -> viewModel.deleteGeneration(gen) }
                         )
@@ -362,9 +408,12 @@ private fun AccentVoiceMainShell(
                     }
 
                     composable(Routes.AUDIO) {
+                        val activeKey = activeAudio?.generationId?.let { "gen_$it" } ?: activeAudio?.audioFile?.name
                         YourAudioScreen(
                             activeAudio = activeAudio,
                             playbackState = playbackState,
+                            isDownloading = isDownloading,
+                            isDownloaded = activeKey != null && lastDownloadedKey == activeKey,
                             onBackClick = { navController.popBackStack() },
                             onTogglePlay = { viewModel.toggleActiveAudioPlayback() },
                             onSeek = { fraction -> viewModel.seekActiveAudio(fraction) },
@@ -401,6 +450,7 @@ private fun AccentVoiceMainShell(
                                     }
                                 }
                             },
+                            onDownloadGeneration = { gen -> viewModel.downloadGeneration(gen) },
                             onToggleFavorite = { gen -> viewModel.toggleGenerationFavorite(gen) },
                             onDeleteGeneration = { gen -> viewModel.deleteGeneration(gen) },
                             onClearAll = { viewModel.clearAllHistory() },
@@ -426,6 +476,7 @@ private fun AccentVoiceMainShell(
                                     }
                                 }
                             },
+                            onDownloadGeneration = { gen -> viewModel.downloadGeneration(gen) },
                             onToggleFavorite = { gen -> viewModel.toggleGenerationFavorite(gen) },
                             onDeleteGeneration = { gen -> viewModel.deleteGeneration(gen) },
                             onClearAll = { viewModel.clearAllHistory() },

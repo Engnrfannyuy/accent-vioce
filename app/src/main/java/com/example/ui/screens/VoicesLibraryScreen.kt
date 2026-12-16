@@ -58,6 +58,7 @@ import com.example.model.VoiceCategory
 import com.example.model.VoicePersona
 import com.example.ui.components.AccentTopBar
 import com.example.ui.components.GradientPrimaryButton
+import com.example.ui.components.MiniWaveformPill
 import com.example.ui.components.PurpleCirclePlayButton
 import com.example.ui.theme.BorderLavender
 import com.example.ui.theme.BrandPurple
@@ -303,6 +304,16 @@ fun VoicesLibraryScreen(
                                                         .fillMaxSize()
                                                         .clip(RoundedCornerShape(14.dp))
                                                 )
+
+                                                if (isPlaying || isLoading) {
+                                                    MiniWaveformPill(
+                                                        isAnimating = true,
+                                                        label = if (isLoading) "Loading" else "Playing",
+                                                        modifier = Modifier
+                                                            .align(Alignment.TopStart)
+                                                            .padding(6.dp)
+                                                    )
+                                                }
 
                                                 Box(
                                                     modifier = Modifier

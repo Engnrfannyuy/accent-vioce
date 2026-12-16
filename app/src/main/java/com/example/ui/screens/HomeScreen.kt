@@ -25,6 +25,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.GraphicEq
@@ -72,7 +73,10 @@ import com.example.model.VoiceGeneration
 import com.example.model.VoicePersona
 import com.example.ui.components.AccentFlagCircle
 import com.example.ui.components.AccentTopBar
+import com.example.ui.components.AnimatedWaveformVisualizer
+import com.example.ui.components.MiniWaveformPill
 import com.example.ui.components.PurpleCirclePlayButton
+import com.example.ui.components.WaveformMode
 import com.example.ui.theme.BorderLavender
 import com.example.ui.theme.BrandPurple
 import com.example.ui.theme.InkPrimary
@@ -104,6 +108,7 @@ fun HomeScreen(
     onSeeAllHistory: () -> Unit,
     onPlayGeneration: (VoiceGeneration) -> Unit,
     onOpenGenerationPlayer: (VoiceGeneration) -> Unit,
+    onDownloadGeneration: (VoiceGeneration) -> Unit,
     onToggleFavorite: (VoiceGeneration) -> Unit,
     onDeleteGeneration: (VoiceGeneration) -> Unit
 ) {
@@ -176,15 +181,17 @@ fun HomeScreen(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
+                            val isHeroPlaying =
+                                playbackState.activeKey == "hero_sample" && playbackState.isPlaying
+                            val isHeroLoading = previewingVoiceId == "hero"
                             HeroWhiteWaveform(
+                                isAnimating = isHeroPlaying || isHeroLoading,
+                                isGenerating = isHeroLoading,
                                 modifier = Modifier
                                     .weight(1f)
                                     .height(54.dp)
                             )
                             Spacer(modifier = Modifier.width(10.dp))
-                            val isHeroPlaying =
-                                playbackState.activeKey == "hero_sample" && playbackState.isPlaying
-                            val isHeroLoading = previewingVoiceId == "hero"
                             Surface(
                                 onClick = onPlayHeroSample,
                                 shape = CircleShape,
@@ -480,6 +487,7 @@ fun HomeScreen(
                                         isLoading = playingHistoryId == item.id,
                                         onPlayClick = { onPlayGeneration(item) },
                                         onCardClick = { onOpenGenerationPlayer(item) },
+                                        onDownload = { onDownloadGeneration(item) },
                                         onToggleFavorite = { onToggleFavorite(item) },
                                         onDelete = { onDeleteGeneration(item) }
                                     )
@@ -551,30 +559,26 @@ fun HomeScreen(
 }
 
 @Composable
-private fun HeroWhiteWaveform(modifier: Modifier = Modifier) {
-    Canvas(modifier = modifier) {
-        val amplitudes = listOf(
-            0.18f, 0.25f, 0.36f, 0.22f, 0.48f, 0.64f, 0.38f, 0.78f,
-            0.94f, 0.52f, 0.70f, 0.88f, 0.44f, 0.62f, 0.96f, 0.68f,
-            0.40f, 0.76f, 0.56f, 0.34f, 0.50f, 0.30f, 0.20f, 0.14f
-        )
-        val count = amplitudes.size
-        val slotW = size.width / count
-        val barW = (slotW * 0.52f).coerceAtLeast(2.dp.toPx())
-        val corner = CornerRadius(barW / 2f, barW / 2f)
-
-        amplitudes.forEachIndexed { idx, amp ->
-            val barH = size.height * amp
-            val x = idx * slotW + (slotW - barW) / 2f
-            val y = (size.height - barH) / 2f
-            drawRoundRect(
-                color = Color.White.copy(alpha = 0.92f),
-                topLeft = Offset(x, y),
-                size = Size(barW, barH),
-                cornerRadius = corner
-            )
-        }
-    }
+private fun HeroWhiteWaveform(
+    isAnimating: Boolean,
+    isGenerating: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val amplitudes = listOf(
+        0.18f, 0.25f, 0.36f, 0.22f, 0.48f, 0.64f, 0.38f, 0.78f,
+        0.94f, 0.52f, 0.70f, 0.88f, 0.44f, 0.62f, 0.96f, 0.68f,
+        0.40f, 0.76f, 0.56f, 0.34f, 0.50f, 0.30f, 0.20f, 0.14f
+    )
+    AnimatedWaveformVisualizer(
+        isAnimating = isAnimating,
+        bars = amplitudes,
+        progressFraction = 1f,
+        mode = if (isGenerating) WaveformMode.GENERATING else WaveformMode.PLAYBACK,
+        activeColor = Color.White,
+        activeSecondaryColor = Color(0xFFE7DFFF),
+        inactiveColor = Color.White.copy(alpha = 0.65f),
+        modifier = modifier.testTag("hero_animated_waveform")
+    )
 }
 
 @Composable
@@ -584,6 +588,7 @@ fun GenerationRowCard(
     isLoading: Boolean,
     onPlayClick: () -> Unit,
     onCardClick: () -> Unit,
+    onDownload: () -> Unit,
     onToggleFavorite: () -> Unit,
     onDelete: () -> Unit
 ) {
@@ -627,11 +632,20 @@ fun GenerationRowCard(
                     overflow = TextOverflow.Ellipsis
                 )
                 Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = formatRelativeTimestamp(Date(generation.createdAtMillis)),
-                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
-                    color = InkSecondary
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = formatRelativeTimestamp(Date(generation.createdAtMillis)),
+                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
+                        color = InkSecondary
+                    )
+                    if (isPlaying || isLoading) {
+                        Spacer(modifier = Modifier.width(8.dp))
+                        MiniWaveformPill(
+                            isAnimating = true,
+                            label = if (isLoading) "Loading" else "Playing"
+                        )
+                    }
+                }
             }
 
             Box {
@@ -657,6 +671,16 @@ fun GenerationRowCard(
                         onClick = {
                             menuExpanded = false
                             onCardClick()
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Download MP3") },
+                        leadingIcon = {
+                            Icon(Icons.Rounded.Download, contentDescription = null)
+                        },
+                        onClick = {
+                            menuExpanded = false
+                            onDownload()
                         }
                     )
                     DropdownMenuItem(
